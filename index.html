@@ -388,7 +388,7 @@ document.getElementById("receiveNumber").addEventListener("change", async functi
     }
 
     const pendientes = await respuesta.json();
-    const capilla = pendientes.find(c => String(c.numero) === numero);
+    const capilla = pendientes.find(c => String(c.numero_capilla) === numero);
 
     if (capilla) {
       holderInfo.textContent =
@@ -581,22 +581,47 @@ function setList(mode){
   document.getElementById("historyTab").classList.toggle("active",mode==="history");
   renderList();
 }
-function fmt(date){if(!date)return "";const [y,m,d]=date.split("-");return `${d}/${m}/${y}`;}
-function renderList(){
+function fmt(date){if(!date)return "";const [y,m,d]=date.split("T")[0].split("-");return `${d}/${m}/${y}`;}
+async function renderList(){
   const root=document.getElementById("listContent"); root.innerHTML="";
-  if(listMode==="pending"){
-    const byNumber=new Map();
-    [...records].sort((a,b)=>a.createdAt-b.createdAt).forEach(r=>{if(r.type==="deliver")byNumber.set(r.number,r);else byNumber.delete(r.number);});
-    const items=[...byNumber.values()].sort((a,b)=>a.number-b.number);
-    if(!items.length){root.innerHTML='<div class="empty">¡No hay capillas pendientes de devolución!</div>';return;}
-    items.forEach(r=>root.appendChild(makeItem(r,`La tiene: ${r.name}`,`Entregada el ${fmt(r.date)}`,"Pendiente",false)));
-  }else{
-    const items=[...records].sort((a,b)=>b.createdAt-a.createdAt);
-    if(!items.length){root.innerHTML='<div class="empty">Todavía no hay movimientos registrados.</div>';return;}
-    items.forEach(r=>{
-      const label=r.type==="deliver"?"Entregada a: ":"Recibida de: ";
-      root.appendChild(makeItem(r,label+r.name,fmt(r.date),r.type==="deliver"?"Entrega":"Recepción",r.type==="receive"));
-    });
+  root.innerHTML='<div class="empty">Cargando...</div>';
+  try {
+    const endpoint = listMode === "pending" ? "/api/pendientes" : "/api/historial";
+    const respuesta = await fetch(`${API_URL}${endpoint}`);
+    if (!respuesta.ok) throw new Error("No se pudo consultar la lista");
+    const datos = await respuesta.json();
+    root.innerHTML="";
+
+    if(listMode==="pending"){
+      const items = [...datos].sort((a,b)=>a.numero_capilla-b.numero_capilla);
+      if(!items.length){root.innerHTML='<div class="empty">¡No hay capillas pendientes de devolución!</div>';return;}
+      items.forEach(r=>root.appendChild(makeItem(
+        {number:r.numero_capilla},
+        `La tiene: ${r.receptor_nombre}`,
+        `Entregada el ${fmt(r.fecha_entrega)}`,
+        "Pendiente",
+        false
+      )));
+    } else {
+      const items = [...datos].sort((a,b)=>new Date(b.fecha_entrega)-new Date(a.fecha_entrega));
+      if(!items.length){root.innerHTML='<div class="empty">Todavía no hay movimientos registrados.</div>';return;}
+      items.forEach(r=>{
+        const devuelta = Boolean(r.fecha_recepcion);
+        const detalle = devuelta
+          ? `Entregada a: ${r.receptor_nombre} · Recibida por: ${r.recibida_por}`
+          : `Entregada a: ${r.receptor_nombre}`;
+        const fechas = devuelta
+          ? `Entregada el ${fmt(r.fecha_entrega)} · Devuelta el ${fmt(r.fecha_recepcion)}`
+          : `Entregada el ${fmt(r.fecha_entrega)}`;
+        root.appendChild(makeItem(
+          {number:r.numero_capilla}, detalle, fechas,
+          devuelta ? "Devuelta" : "Pendiente", devuelta
+        ));
+      });
+    }
+  } catch (error) {
+    console.error("Error al cargar la lista de capillas:", error);
+    root.innerHTML='<div class="empty">No se pudo cargar la lista. Intentá de nuevo.</div>';
   }
 }
 function makeItem(r,detail,date,status,done){
