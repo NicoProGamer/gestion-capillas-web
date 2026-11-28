@@ -71,6 +71,8 @@ button{cursor:pointer}
 .dialog-close,.secondary{border:1px solid #c5dbf1;border-radius:11px;padding:9px 12px;background:#fff;color:#244b76;font-weight:650}
 .dialog-details{display:grid;gap:10px;padding:14px;background:#fff;border:1px solid #d8e7f5;border-radius:14px}
 .dialog-details p{margin:0;line-height:1.45}
+.message-history{margin-top:12px;padding:12px 14px;background:#eef6ff;border:1px solid #d2e4f6;border-radius:13px;color:#31577e;font-size:14px}
+.message-history p{margin:0}
 .dialog-actions{display:grid;gap:10px;margin-top:14px}
 .whatsapp{display:block;text-align:center;text-decoration:none;border-radius:12px;padding:12px;background:#168b4b;color:#fff;font-weight:700}
 .edit-fields{display:grid;gap:2px}
@@ -310,7 +312,17 @@ button{cursor:pointer}
       <button class="dialog-close" id="closeOverlay" type="button" aria-label="Cerrar">✕</button>
     </div>
     <div id="dialogDetails" class="dialog-details"></div>
+    <div id="messageHistory" class="message-history" aria-live="polite">Buscando el último mensaje registrado…</div>
     <div id="dialogActions" class="dialog-actions"></div>
+    <form id="messageLogForm" hidden>
+      <div class="field">
+        <label for="messageSender">¿Quién envió el mensaje?</label>
+        <input id="messageSender" name="enviado_por" maxlength="150" required placeholder="Nombre y apellido">
+      </div>
+      <p id="messageLogNotice" class="dialog-notice" role="status"></p>
+      <button class="primary" type="submit">Registrar mensaje enviado</button>
+      <button class="secondary" id="cancelMessageLog" type="button" style="width:100%;margin-top:8px">Cancelar</button>
+    </form>
     <form id="itemEditForm" hidden>
       <div id="editFields" class="edit-fields"></div>
       <p id="editNotice" class="dialog-notice" role="status"></p>
@@ -627,7 +639,7 @@ async function renderList(){
     root.innerHTML="";
 
     if(listMode==="pending"){
-      const items = [...datos].sort((a,b)=>a.numero_capilla-b.numero_capilla);
+      const items = [...datos].sort((a,b)=>`${b.fecha_entrega} ${b.hora_entrega}`.localeCompare(`${a.fecha_entrega} ${a.hora_entrega}`));
       if(!items.length){root.innerHTML='<div class="empty">¡No hay capillas pendientes de devolución!</div>';return;}
       items.forEach(r=>{
         const item = makeItem(
@@ -684,6 +696,7 @@ function makeItem(r,detail,date,status,done){
 }
 let overlayRecord = null;
 let overlayMode = null;
+let messageLoadToken = 0;
 function addDetail(label, value){
   const line = document.createElement("p");
   const strong = document.createElement("strong");
@@ -706,9 +719,12 @@ function openRecordOverlay(record, mode){
   const details=document.getElementById("dialogDetails");
   const actions=document.getElementById("dialogActions");
   const form=document.getElementById("itemEditForm");
+  const messageForm=document.getElementById("messageLogForm");
   const fields=document.getElementById("editFields");
   details.innerHTML=""; actions.innerHTML=""; fields.innerHTML="";
   form.hidden=true; document.getElementById("editNotice").textContent="";
+  messageForm.hidden=true; messageForm.reset(); document.getElementById("messageLogNotice").textContent="";
+  document.getElementById("messageHistory").textContent="Buscando el último mensaje registrado…";
   document.getElementById("dialogTitle").textContent=`Capilla N.º ${record.numero_capilla}`;
 
   addDetail("Persona que la tiene",record.receptor_nombre);
@@ -735,10 +751,22 @@ function openRecordOverlay(record, mode){
   else if(phone.length===10) phone=`549${phone}`;
   else if(phone.startsWith("0")) phone=`549${phone.slice(1)}`;
   if(phone){
+    const nombreCorto=String(record.receptor_nombre||"").trim().split(/\s+/)[0]||"";
+    const [anio,mes,dia]=String(record.fecha_entrega||"").split("T")[0].split("-");
+    const meses=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+    const fechaEntrega=anio&&mes&&dia ? `${Number(dia)} de ${meses[Number(mes)-1]}` : "la fecha de entrega";
+    const mensaje=`Hola ${nombreCorto}, ¿cómo estás? Tenemos anotado que recibiste una capilla el ${fechaEntrega}, y queríamos saber si la podías devolver próximamente.`;
     const whatsapp=document.createElement("a");
     whatsapp.className="whatsapp"; whatsapp.target="_blank"; whatsapp.rel="noopener noreferrer";
-    whatsapp.href=`https://wa.me/${phone.length===10 ? `549${phone}` : phone}`;
+    whatsapp.href=`https://wa.me/${phone}?text=${encodeURIComponent(mensaje)}`;
     whatsapp.textContent="Enviar mensaje por WhatsApp"; actions.appendChild(whatsapp);
+    const register=document.createElement("button"); register.type="button"; register.className="secondary";
+    register.textContent="Registrar mensaje enviado";
+    register.addEventListener("click",()=>{messageForm.hidden=false;document.getElementById("messageSender").focus();});
+    actions.appendChild(register);
+    cargarUltimoMensaje(record.receptor_telefono);
+  } else {
+    document.getElementById("messageHistory").textContent="No hay un teléfono registrado para consultar mensajes.";
   }
   const edit=document.createElement("button"); edit.type="button"; edit.className="secondary";
   edit.textContent="Editar información"; edit.addEventListener("click",()=>{
@@ -747,6 +775,23 @@ function openRecordOverlay(record, mode){
   });
   actions.appendChild(edit);
   overlay.hidden=false;
+}
+async function cargarUltimoMensaje(telefono){
+  const panel=document.getElementById("messageHistory");
+  const token=++messageLoadToken;
+  try{
+    const response=await fetch(`${API_URL}/api/mensajes/ultimo?telefono=${encodeURIComponent(telefono)}`);
+    if(!response.ok) throw new Error("No se pudo consultar el historial de mensajes");
+    const mensaje=await response.json();
+    if(token!==messageLoadToken) return;
+    if(!mensaje){panel.textContent="Todavía no hay mensajes enviados registrados.";return;}
+    const fecha=new Date(mensaje.fecha_envio).toLocaleString("es-AR",{dateStyle:"medium",timeStyle:"short",timeZone:"America/Argentina/Buenos_Aires"});
+    panel.textContent=`Último mensaje registrado: ${fecha} · Lo envió ${mensaje.enviado_por}.`;
+  }catch(error){
+    if(token!==messageLoadToken) return;
+    console.error("Error al consultar el último mensaje:",error);
+    panel.textContent="No se pudo consultar el historial de mensajes.";
+  }
 }
 function buildEditForm(record,mode){
   const fields=document.getElementById("editFields");
@@ -773,7 +818,7 @@ function buildEditForm(record,mode){
     wrap.append(caption,textarea); fields.appendChild(wrap);
   }
 }
-function closeOverlay(){document.getElementById("itemOverlay").hidden=true; overlayRecord=null; overlayMode=null;}
+function closeOverlay(){messageLoadToken++;document.getElementById("itemOverlay").hidden=true; overlayRecord=null; overlayMode=null;}
 document.getElementById("closeOverlay").addEventListener("click",closeOverlay);
 document.getElementById("cancelEdit").addEventListener("click",()=>{
   document.getElementById("itemEditForm").hidden=true;
@@ -781,6 +826,35 @@ document.getElementById("cancelEdit").addEventListener("click",()=>{
   document.getElementById("itemEditForm").reset();
   document.getElementById("editNotice").textContent="";
   document.getElementById("dialogActions").querySelector("button")?.removeAttribute("hidden");
+});
+document.getElementById("cancelMessageLog").addEventListener("click",()=>{
+  document.getElementById("messageLogForm").hidden=true;
+  document.getElementById("messageLogForm").reset();
+  document.getElementById("messageLogNotice").textContent="";
+});
+document.getElementById("messageLogForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const registroActual=overlayRecord;
+  const notice=document.getElementById("messageLogNotice");
+  const enviadoPor=document.getElementById("messageSender").value.trim();
+  try{
+    const response=await fetch(`${API_URL}/api/mensajes`,{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        tenencia_id:registroActual.id,
+        telefono:registroActual.receptor_telefono,
+        receptor_nombre:registroActual.receptor_nombre,
+        enviado_por:enviadoPor
+      })
+    });
+    const result=await response.json();
+    if(!response.ok) throw new Error(result.error||"No se pudo registrar el mensaje");
+    if(overlayRecord?.id===registroActual.id){
+      document.getElementById("messageLogForm").hidden=true;
+      document.getElementById("messageLogForm").reset();
+      await cargarUltimoMensaje(registroActual.receptor_telefono);
+    }
+  }catch(error){notice.textContent=error.message;}
 });
 document.getElementById("itemOverlay").addEventListener("click",e=>{if(e.target.id==="itemOverlay")closeOverlay();});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!document.getElementById("itemOverlay").hidden)closeOverlay();});
@@ -857,6 +931,12 @@ function cargarReuniones() {
       });
     });
   }
+
+  reuniones.sort((a,b)=>{
+    const fechaHoraA = `${fechaLocal(a.fecha)} ${a.hora}`;
+    const fechaHoraB = `${fechaLocal(b.fecha)} ${b.hora}`;
+    return fechaHoraB.localeCompare(fechaHoraA);
+  });
 
   selector.innerHTML = '<option value="">Seleccioná una reunión</option>';
 
