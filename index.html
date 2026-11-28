@@ -362,8 +362,8 @@ async function cargarCapillasPendientes() {
 
     pendientes.forEach(capilla => {
       const opcion = document.createElement("option");
-      opcion.value = capilla.numero;
-      opcion.textContent = `Capilla ${capilla.numero}`;
+      opcion.value = capilla.numero_capilla;
+      opcion.textContent = `Capilla ${capilla.numero_capilla}`;
       selector.appendChild(opcion);
     });
 
