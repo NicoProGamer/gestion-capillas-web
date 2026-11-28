@@ -639,7 +639,7 @@ async function renderList(){
     root.innerHTML="";
 
     if(listMode==="pending"){
-      const items = [...datos].sort((a,b)=>`${b.fecha_entrega} ${b.hora_entrega}`.localeCompare(`${a.fecha_entrega} ${a.hora_entrega}`));
+      const items = [...datos].sort((a,b)=>`${a.fecha_entrega} ${a.hora_entrega}`.localeCompare(`${b.fecha_entrega} ${b.hora_entrega}`));
       if(!items.length){root.innerHTML='<div class="empty">¡No hay capillas pendientes de devolución!</div>';return;}
       items.forEach(r=>{
         const item = makeItem(
@@ -658,7 +658,7 @@ async function renderList(){
         root.appendChild(item);
       });
     } else {
-      const items = datos.filter(r=>Boolean(r.fecha_recepcion)).sort((a,b)=>new Date(b.fecha_entrega)-new Date(a.fecha_entrega));
+      const items = datos.filter(r=>Boolean(r.fecha_recepcion)).sort((a,b)=>new Date(b.fecha_recepcion)-new Date(a.fecha_recepcion)||b.id-a.id);
       if(!items.length){root.innerHTML='<div class="empty">Todavía no hay movimientos registrados.</div>';return;}
       items.forEach(r=>{
         const devuelta = Boolean(r.fecha_recepcion);
