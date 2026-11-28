@@ -61,6 +61,22 @@ button{cursor:pointer}
 .pill{font-size:11px;border-radius:999px;padding:4px 8px;background:#fff2d9;color:#805b1c;white-space:nowrap}
 .pill.done{background:#e6f6eb;color:#2a7044}
 .empty{text-align:center;color:#6a819e;padding:24px 12px}
+.item.clickable{cursor:pointer;transition:transform .15s,border-color .15s}
+.item.clickable:hover,.item.clickable:focus{border-color:#79addd;transform:translateY(-1px);outline:none}
+.overlay{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:18px;background:rgba(12,35,61,.55)}
+.overlay[hidden]{display:none}
+.dialog{width:min(100%,520px);max-height:min(90vh,760px);overflow:auto;background:#f8fbff;border:1px solid #c8def4;border-radius:20px;padding:20px;box-shadow:0 18px 55px rgba(9,35,62,.3)}
+.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.dialog-head h2{margin:0;color:#123c70;font-size:21px}
+.dialog-close,.secondary{border:1px solid #c5dbf1;border-radius:11px;padding:9px 12px;background:#fff;color:#244b76;font-weight:650}
+.dialog-details{display:grid;gap:10px;padding:14px;background:#fff;border:1px solid #d8e7f5;border-radius:14px}
+.dialog-details p{margin:0;line-height:1.45}
+.dialog-actions{display:grid;gap:10px;margin-top:14px}
+.whatsapp{display:block;text-align:center;text-decoration:none;border-radius:12px;padding:12px;background:#168b4b;color:#fff;font-weight:700}
+.edit-fields{display:grid;gap:2px}
+.edit-fields .field input,.edit-fields .field textarea{width:100%;border:1px solid #bfd5eb;border-radius:12px;background:#fff;padding:12px 13px;color:var(--ink)}
+.edit-fields .check-option{margin:4px 0}
+.dialog-notice{min-height:20px;margin:10px 0 0;color:#9b332c;font-size:14px}
 @media(min-width:620px){.app{padding-top:24px}.hero{height:340px}.hero img{height:330px}.menu{grid-template-columns:1fr}.menu-card{padding:20px 24px}.menu-copy span{font-size:15px}}
 .field textarea {
   width: 100%;
@@ -141,7 +157,7 @@ button{cursor:pointer}
 
         <div class="field">
           <label for="deliverNumber">Número de capilla</label>
-          <input id="deliverNumber" type="number" min="1" placeholder="Ej. 12" required>
+          <input id="deliverNumber" type="number" min="0" placeholder="Ej. 12" required>
         </div>
 
         <div class="field">
@@ -151,7 +167,7 @@ button{cursor:pointer}
 
         <div class="field">
           <label for="deliverPhone">Teléfono de quien la recibe</label>
-          <input id="deliverPhone" type="tel" maxlength="30" placeholder="Código de área y número" required>
+          <input id="deliverPhone" type="tel" maxlength="30" placeholder="Número" required>
         </div>
 
         <div class="field">
@@ -162,7 +178,7 @@ button{cursor:pointer}
         <div class="field">
           <label for="deliverMeeting">Reunión de entrega</label>
           <select id="deliverMeeting" required>
-            <option value="">Seleccioná una reunión</option>
+            <option value="">Seleccioná una misa</option>
           </select>
         </div>
 
@@ -287,6 +303,22 @@ button{cursor:pointer}
     <div id="listContent" class="list"></div>
   </section>
 </main>
+<div id="itemOverlay" class="overlay" hidden>
+  <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+    <div class="dialog-head">
+      <h2 id="dialogTitle"></h2>
+      <button class="dialog-close" id="closeOverlay" type="button" aria-label="Cerrar">✕</button>
+    </div>
+    <div id="dialogDetails" class="dialog-details"></div>
+    <div id="dialogActions" class="dialog-actions"></div>
+    <form id="itemEditForm" hidden>
+      <div id="editFields" class="edit-fields"></div>
+      <p id="editNotice" class="dialog-notice" role="status"></p>
+      <button class="primary" type="submit">Guardar cambios</button>
+      <button class="secondary" id="cancelEdit" type="button" style="width:100%;margin-top:8px">Cancelar edición</button>
+    </form>
+  </section>
+</div>
 <script>
 const STORAGE_KEY = "capillas_nuestra_senora_v1";
 const API_URL = "https://capillas-nico-7556.vercel.app";
@@ -563,16 +595,18 @@ document.querySelectorAll('input[name="capillaCompleta"]').forEach(radio => {
   });
 });
 async function updateHome(){
-  const returned=records.filter(r=>r.type==="receive");
-  document.getElementById("returnedCount").textContent=returned.length;
   try {
-    const respuesta = await fetch(`${API_URL}/api/pendientes`);
-    if (!respuesta.ok) throw new Error("No se pudieron consultar las capillas pendientes");
-    const pendientes = await respuesta.json();
+    const [respuestaPendientes,respuestaHistorial] = await Promise.all([
+      fetch(`${API_URL}/api/pendientes`), fetch(`${API_URL}/api/historial`)
+    ]);
+    if (!respuestaPendientes.ok || !respuestaHistorial.ok) throw new Error("No se pudieron consultar los movimientos");
+    const [pendientes,historial] = await Promise.all([respuestaPendientes.json(),respuestaHistorial.json()]);
     document.getElementById("pendingCount").textContent = pendientes.length;
+    document.getElementById("returnedCount").textContent = historial.filter(r=>Boolean(r.fecha_recepcion)).length;
   } catch (error) {
-    console.error("Error al actualizar el contador de capillas pendientes:", error);
+    console.error("Error al actualizar el resumen de capillas:", error);
     document.getElementById("pendingCount").textContent = "—";
+    document.getElementById("returnedCount").textContent = "—";
   }
 }
 function setList(mode){
@@ -595,15 +629,24 @@ async function renderList(){
     if(listMode==="pending"){
       const items = [...datos].sort((a,b)=>a.numero_capilla-b.numero_capilla);
       if(!items.length){root.innerHTML='<div class="empty">¡No hay capillas pendientes de devolución!</div>';return;}
-      items.forEach(r=>root.appendChild(makeItem(
-        {number:r.numero_capilla},
-        `La tiene: ${r.receptor_nombre}`,
-        `Entregada el ${fmt(r.fecha_entrega)}`,
-        "Pendiente",
-        false
-      )));
+      items.forEach(r=>{
+        const item = makeItem(
+          {number:r.numero_capilla},
+          `La tiene: ${r.receptor_nombre}`,
+          `Entregada el ${fmt(r.fecha_entrega)}`,
+          "Pendiente",
+          false
+        );
+        item.classList.add("clickable");
+        item.tabIndex = 0;
+        item.setAttribute("role", "button");
+        item.setAttribute("aria-label", `Ver detalles de la capilla ${r.numero_capilla}`);
+        item.addEventListener("click", () => openRecordOverlay(r, "pending"));
+        item.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRecordOverlay(r, "pending"); } });
+        root.appendChild(item);
+      });
     } else {
-      const items = [...datos].sort((a,b)=>new Date(b.fecha_entrega)-new Date(a.fecha_entrega));
+      const items = datos.filter(r=>Boolean(r.fecha_recepcion)).sort((a,b)=>new Date(b.fecha_entrega)-new Date(a.fecha_entrega));
       if(!items.length){root.innerHTML='<div class="empty">Todavía no hay movimientos registrados.</div>';return;}
       items.forEach(r=>{
         const devuelta = Boolean(r.fecha_recepcion);
@@ -613,10 +656,17 @@ async function renderList(){
         const fechas = devuelta
           ? `Entregada el ${fmt(r.fecha_entrega)} · Devuelta el ${fmt(r.fecha_recepcion)}`
           : `Entregada el ${fmt(r.fecha_entrega)}`;
-        root.appendChild(makeItem(
+        const item = makeItem(
           {number:r.numero_capilla}, detalle, fechas,
           devuelta ? "Devuelta" : "Pendiente", devuelta
-        ));
+        );
+        item.classList.add("clickable");
+        item.tabIndex = 0;
+        item.setAttribute("role", "button");
+        item.setAttribute("aria-label", `Editar devolución de la capilla ${r.numero_capilla}`);
+        item.addEventListener("click", () => openRecordOverlay(r, "history"));
+        item.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRecordOverlay(r, "history"); } });
+        root.appendChild(item);
       });
     }
   } catch (error) {
@@ -632,6 +682,129 @@ function makeItem(r,detail,date,status,done){
   const small=document.createElement("small");small.textContent=`${detail} · ${date}`;
   head.append(title,pill);el.append(head,small);return el;
 }
+let overlayRecord = null;
+let overlayMode = null;
+function addDetail(label, value){
+  const line = document.createElement("p");
+  const strong = document.createElement("strong");
+  strong.textContent = `${label}: `;
+  line.append(strong, document.createTextNode(value || "—"));
+  document.getElementById("dialogDetails").appendChild(line);
+}
+function addEditField(label, name, value, type="text", required=true){
+  const wrap=document.createElement("div"); wrap.className="field";
+  const caption=document.createElement("label"); caption.textContent=label;
+  const input=document.createElement("input"); input.name=name; input.type=type;
+  input.value=value ?? ""; input.required=required;
+  if(type==="number") input.min="1";
+  wrap.append(caption,input); document.getElementById("editFields").appendChild(wrap);
+  return input;
+}
+function openRecordOverlay(record, mode){
+  overlayRecord=record; overlayMode=mode;
+  const overlay=document.getElementById("itemOverlay");
+  const details=document.getElementById("dialogDetails");
+  const actions=document.getElementById("dialogActions");
+  const form=document.getElementById("itemEditForm");
+  const fields=document.getElementById("editFields");
+  details.innerHTML=""; actions.innerHTML=""; fields.innerHTML="";
+  form.hidden=true; document.getElementById("editNotice").textContent="";
+  document.getElementById("dialogTitle").textContent=`Capilla N.º ${record.numero_capilla}`;
+
+  addDetail("Persona que la tiene",record.receptor_nombre);
+  addDetail("Teléfono",record.receptor_telefono);
+  addDetail("Fecha de entrega",fmt(record.fecha_entrega));
+  if(mode==="pending"){
+    addDetail("Hora de entrega",record.hora_entrega);
+    addDetail("Entregada por",record.entregada_por);
+  } else {
+    addDetail("Entregada por",record.entregada_por);
+    addDetail("Devuelta el",fmt(record.fecha_recepcion));
+    addDetail("Recibida por",record.recibida_por);
+    addDetail("Elementos",[
+      record.rosario_recibido ? "Rosario" : "Falta rosario",
+      record.cuadernillo_recibido ? "Cuadernillo" : "Falta cuadernillo",
+      record.bolsa_recibida ? "Bolsa" : "Falta bolsa"
+    ].join(" · "));
+    if(record.comentario_recepcion) addDetail("Observaciones",record.comentario_recepcion);
+  }
+
+  let phone=String(record.receptor_telefono||"").replace(/\D/g,"");
+  if(phone.startsWith("00")) phone=phone.slice(2);
+  if(phone.startsWith("54")&&!phone.startsWith("549")) phone=`549${phone.slice(2)}`;
+  else if(phone.length===10) phone=`549${phone}`;
+  else if(phone.startsWith("0")) phone=`549${phone.slice(1)}`;
+  if(phone){
+    const whatsapp=document.createElement("a");
+    whatsapp.className="whatsapp"; whatsapp.target="_blank"; whatsapp.rel="noopener noreferrer";
+    whatsapp.href=`https://wa.me/${phone.length===10 ? `549${phone}` : phone}`;
+    whatsapp.textContent="Enviar mensaje por WhatsApp"; actions.appendChild(whatsapp);
+  }
+  const edit=document.createElement("button"); edit.type="button"; edit.className="secondary";
+  edit.textContent="Editar información"; edit.addEventListener("click",()=>{
+    if(!fields.childElementCount) buildEditForm(record,mode);
+    form.hidden=false; edit.hidden=true;
+  });
+  actions.appendChild(edit);
+  overlay.hidden=false;
+}
+function buildEditForm(record,mode){
+  const fields=document.getElementById("editFields");
+  if(mode==="pending"){
+    addEditField("Número de capilla","numero_capilla",record.numero_capilla,"number");
+    addEditField("Nombre de quien la tiene","receptor_nombre",record.receptor_nombre);
+    addEditField("Teléfono","receptor_telefono",record.receptor_telefono,"tel");
+    addEditField("Quién la entregó","entregada_por",record.entregada_por);
+    addEditField("Fecha de entrega","fecha_entrega",String(record.fecha_entrega||"").slice(0,10),"date");
+    addEditField("Hora de entrega","hora_entrega",String(record.hora_entrega||"").slice(0,5),"time");
+  } else {
+    addEditField("Número de capilla correcto","numero_capilla",record.numero_capilla,"number");
+    addEditField("Quién recibió la devolución","recibida_por",record.recibida_por);
+    addEditField("Fecha de devolución","fecha_recepcion",String(record.fecha_recepcion||"").slice(0,10),"date");
+    [["Rosario recibido","rosario_recibido"],["Cuadernillo recibido","cuadernillo_recibido"],["Bolsa recibida","bolsa_recibida"]].forEach(([label,name])=>{
+      const wrap=document.createElement("div"); wrap.className="check-option";
+      const caption=document.createElement("label"); const input=document.createElement("input");
+      input.type="checkbox"; input.name=name; input.checked=Boolean(record[name]);
+      caption.append(input,document.createTextNode(label)); wrap.appendChild(caption); fields.appendChild(wrap);
+    });
+    const wrap=document.createElement("div"); wrap.className="field";
+    const caption=document.createElement("label"); caption.textContent="Observaciones";
+    const textarea=document.createElement("textarea"); textarea.name="comentario_recepcion"; textarea.rows=3; textarea.maxLength=2000; textarea.value=record.comentario_recepcion||"";
+    wrap.append(caption,textarea); fields.appendChild(wrap);
+  }
+}
+function closeOverlay(){document.getElementById("itemOverlay").hidden=true; overlayRecord=null; overlayMode=null;}
+document.getElementById("closeOverlay").addEventListener("click",closeOverlay);
+document.getElementById("cancelEdit").addEventListener("click",()=>{
+  document.getElementById("itemEditForm").hidden=true;
+  document.getElementById("editFields").innerHTML="";
+  document.getElementById("itemEditForm").reset();
+  document.getElementById("editNotice").textContent="";
+  document.getElementById("dialogActions").querySelector("button")?.removeAttribute("hidden");
+});
+document.getElementById("itemOverlay").addEventListener("click",e=>{if(e.target.id==="itemOverlay")closeOverlay();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!document.getElementById("itemOverlay").hidden)closeOverlay();});
+document.getElementById("itemEditForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const form=e.currentTarget; const data=new FormData(form); const notice=document.getElementById("editNotice");
+  const payload=Object.fromEntries(data.entries());
+  payload.numero_capilla=Number(payload.numero_capilla);
+  if(overlayMode==="pending"){
+    try{
+      const response=await fetch(`${API_URL}/api/entregas/${overlayRecord.id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      const result=await response.json(); if(!response.ok)throw new Error(result.error||"No se pudieron guardar los cambios");
+    }catch(error){notice.textContent=error.message;return;}
+  }else{
+    payload.rosario_recibido=data.has("rosario_recibido");
+    payload.cuadernillo_recibido=data.has("cuadernillo_recibido");
+    payload.bolsa_recibida=data.has("bolsa_recibida");
+    try{
+      const response=await fetch(`${API_URL}/api/recepciones/${overlayRecord.id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      const result=await response.json(); if(!response.ok)throw new Error(result.error||"No se pudieron guardar los cambios");
+    }catch(error){notice.textContent=error.message;return;}
+  }
+  closeOverlay(); await renderList(); await updateHome();
+});
 updateHome();
 function fechaLocal(fecha) {
   const anio = fecha.getFullYear();
