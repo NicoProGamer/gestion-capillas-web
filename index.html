@@ -465,6 +465,7 @@ document.getElementById("deliverForm").addEventListener("submit", async e => {
     document.getElementById("customMeeting").hidden = true;
 
     await cargarReuniones();
+    await updateHome();
 
   } catch (error) {
     console.error("Error al registrar la entrega:", error);
@@ -537,6 +538,7 @@ document.getElementById("receiveForm").addEventListener("submit", async e => {
     document.getElementById("missingItems").hidden = true;
     document.getElementById("holderInfo").textContent = "";
     await cargarCapillasPendientes();
+    await updateHome();
 
   } catch (error) {
     console.error("Error al registrar recepción:", error);
@@ -560,11 +562,18 @@ document.querySelectorAll('input[name="capillaCompleta"]').forEach(radio => {
     }
   });
 });
-function updateHome(){
-  const pending=records.filter(r=>r.type==="deliver").filter(r=>currentHolder(r.number)!==null);
+async function updateHome(){
   const returned=records.filter(r=>r.type==="receive");
-  document.getElementById("pendingCount").textContent=new Set(pending.map(r=>r.number)).size;
   document.getElementById("returnedCount").textContent=returned.length;
+  try {
+    const respuesta = await fetch(`${API_URL}/api/pendientes`);
+    if (!respuesta.ok) throw new Error("No se pudieron consultar las capillas pendientes");
+    const pendientes = await respuesta.json();
+    document.getElementById("pendingCount").textContent = pendientes.length;
+  } catch (error) {
+    console.error("Error al actualizar el contador de capillas pendientes:", error);
+    document.getElementById("pendingCount").textContent = "—";
+  }
 }
 function setList(mode){
   listMode=mode;
